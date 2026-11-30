@@ -6,7 +6,7 @@ Your grocery share for the week of **{{ $week->week_date->format('F j, Y') }}** 
 <x-mail::panel>
 **Your share: ${{ number_format($amount, 2) }}**
 
-Total grocery bill: ${{ number_format($week->total_amount, 2) }}
+Total grocery bill: ${{ number_format($week->total_amount, 2) }}<br>
 Split equally 3 ways
 @if ($week->notes)
 
