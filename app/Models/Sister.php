@@ -10,7 +10,7 @@ class Sister extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'email', 'phone'];
+    protected $fillable = ['name', 'email', 'cc_email', 'phone'];
 
     public function shares(): HasMany
     {

@@ -76,6 +76,42 @@ class DashboardTest extends TestCase
         }
     }
 
+    public function test_add_week_ccs_secondary_email_only_when_set(): void
+    {
+        Mail::fake();
+        $this->mock(TwilioService::class)->shouldReceive('sendSms')->andReturnNull();
+        $withCc = Sister::factory()->create(['cc_email' => 'backup@example.com']);
+        $withoutCc = Sister::factory()->create(['cc_email' => null]);
+
+        Livewire::test('dashboard')
+            ->set('totalAmount', '150.00')
+            ->set('weekDate', '2026-06-01')
+            ->call('addWeek');
+
+        Mail::assertSent(ShareNotification::class, fn ($mail) => $mail->hasTo($withCc->email) && $mail->hasCc('backup@example.com'));
+        Mail::assertSent(ShareNotification::class, fn ($mail) => $mail->hasTo($withoutCc->email) && $mail->cc === []);
+    }
+
+    public function test_add_week_saves_every_share_before_sending_any_email(): void
+    {
+        $this->mock(TwilioService::class)->shouldReceive('sendSms')->andReturnNull();
+        Sister::factory()->count(2)->create();
+        $sharesAtFirstSend = null;
+        Mail::shouldReceive('to')->andReturnUsing(function () use (&$sharesAtFirstSend) {
+            $sharesAtFirstSend ??= GroceryShare::count();
+
+            throw new \RuntimeException('SMTP unreachable');
+        });
+
+        Livewire::test('dashboard')
+            ->set('totalAmount', '100.00')
+            ->set('weekDate', '2026-06-01')
+            ->call('addWeek');
+
+        $this->assertSame(2, $sharesAtFirstSend);
+        $this->assertDatabaseCount('grocery_shares', 2);
+    }
+
     public function test_add_week_sends_sms_only_to_sisters_with_phone(): void
     {
         Mail::fake();
@@ -268,11 +304,12 @@ class DashboardTest extends TestCase
         Livewire::test('dashboard')
             ->set('sisterName', 'Jane Doe')
             ->set('sisterEmail', 'jane@example.com')
+            ->set('sisterCcEmail', 'jane.backup@example.com')
             ->set('sisterPhone', '+15551234567')
             ->call('saveSister')
             ->assertHasNoErrors();
 
-        $this->assertDatabaseHas('sisters', ['name' => 'Jane Doe', 'email' => 'jane@example.com', 'phone' => '+15551234567']);
+        $this->assertDatabaseHas('sisters', ['name' => 'Jane Doe', 'email' => 'jane@example.com', 'cc_email' => 'jane.backup@example.com', 'phone' => '+15551234567']);
     }
 
     public function test_save_sister_updates_existing_sister(): void
@@ -305,6 +342,27 @@ class DashboardTest extends TestCase
             ->assertHasErrors(['sisterEmail' => 'email']);
     }
 
+    public function test_save_sister_fails_validation_with_invalid_cc_email(): void
+    {
+        Livewire::test('dashboard')
+            ->set('sisterName', 'Jane')
+            ->set('sisterEmail', 'jane@example.com')
+            ->set('sisterCcEmail', 'not-an-email')
+            ->call('saveSister')
+            ->assertHasErrors(['sisterCcEmail' => 'email']);
+    }
+
+    public function test_save_sister_stores_blank_cc_email_as_null(): void
+    {
+        Livewire::test('dashboard')
+            ->set('sisterName', 'Jane')
+            ->set('sisterEmail', 'jane@example.com')
+            ->call('saveSister')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('sisters', ['email' => 'jane@example.com', 'cc_email' => null]);
+    }
+
     public function test_save_sister_resets_form_on_success(): void
     {
         Livewire::test('dashboard')
@@ -319,10 +377,11 @@ class DashboardTest extends TestCase
 
     public function test_edit_sister_loads_data_into_form(): void
     {
-        $sister = Sister::factory()->create(['name' => 'Jane Doe', 'email' => 'jane@example.com', 'phone' => '+15551234567']);
+        $sister = Sister::factory()->create(['name' => 'Jane Doe', 'email' => 'jane@example.com', 'cc_email' => 'jane.backup@example.com', 'phone' => '+15551234567']);
 
         Livewire::test('dashboard')
             ->call('editSister', $sister->id)
+            ->assertSet('sisterCcEmail', 'jane.backup@example.com')
             ->assertSet('editingSisterId', $sister->id)
             ->assertSet('sisterName', 'Jane Doe')
             ->assertSet('sisterEmail', 'jane@example.com')

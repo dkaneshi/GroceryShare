@@ -8,6 +8,7 @@ use App\Models\GroceryShare;
 use App\Models\Payment;
 use App\Mail\ShareNotification;
 use App\Services\TwilioService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -39,6 +40,7 @@ new class extends Component {
     public ?int $editingSisterId = null;
     public string $sisterName = '';
     public string $sisterEmail = '';
+    public string $sisterCcEmail = '';
     public string $sisterPhone = '';
 
     public function mount(): void
@@ -91,22 +93,29 @@ new class extends Component {
         $total = (float) $this->totalAmount;
         $share = (int) floor($total / 3);
 
-        $week = GroceryWeek::create([
-            'week_date'    => $this->weekDate,
-            'total_amount' => $total,
-            'share_amount' => $share,
-            'notes'        => $this->notes ?: null,
-        ]);
-
-        foreach ($sisters as $sister) {
-            GroceryShare::create([
-                'grocery_week_id' => $week->id,
-                'sister_id'       => $sister->id,
-                'amount'          => $share,
+        // Save everything before notifying, so a hung mail/SMS send can't leave a week with missing shares.
+        $week = DB::transaction(function () use ($sisters, $total, $share): GroceryWeek {
+            $week = GroceryWeek::create([
+                'week_date'    => $this->weekDate,
+                'total_amount' => $total,
+                'share_amount' => $share,
+                'notes'        => $this->notes ?: null,
             ]);
 
+            foreach ($sisters as $sister) {
+                GroceryShare::create([
+                    'grocery_week_id' => $week->id,
+                    'sister_id'       => $sister->id,
+                    'amount'          => $share,
+                ]);
+            }
+
+            return $week;
+        });
+
+        foreach ($sisters as $sister) {
             try {
-                Mail::to($sister->email)->send(new ShareNotification($sister, $week, $share));
+                Mail::to($sister->email)->cc(array_filter([$sister->cc_email]))->send(new ShareNotification($sister, $week, $share));
             } catch (\Exception $e) {
                 Log::error('GroceryShare email failed', [
                     'sister_id' => $sister->id,
@@ -234,18 +243,21 @@ new class extends Component {
         $this->validate([
             'sisterName'  => ['required', 'string', 'max:255'],
             'sisterEmail' => ['required', 'email', 'max:255'],
+            'sisterCcEmail' => ['nullable', 'email', 'max:255'],
         ]);
 
         if ($this->editingSisterId) {
             Sister::findOrFail($this->editingSisterId)->update([
                 'name'  => $this->sisterName,
                 'email' => $this->sisterEmail,
+                'cc_email' => $this->sisterCcEmail ?: null,
                 'phone' => $this->sisterPhone ?: null,
             ]);
         } else {
             Sister::create([
                 'name'  => $this->sisterName,
                 'email' => $this->sisterEmail,
+                'cc_email' => $this->sisterCcEmail ?: null,
                 'phone' => $this->sisterPhone ?: null,
             ]);
         }
@@ -260,6 +272,7 @@ new class extends Component {
         $this->editingSisterId = $id;
         $this->sisterName = $sister->name;
         $this->sisterEmail = $sister->email;
+        $this->sisterCcEmail = $sister->cc_email ?? '';
         $this->sisterPhone = $sister->phone ?? '';
         $this->showSisterForm = true;
     }
@@ -301,6 +314,7 @@ new class extends Component {
         $this->editingSisterId = null;
         $this->sisterName = '';
         $this->sisterEmail = '';
+        $this->sisterCcEmail = '';
         $this->sisterPhone = '';
         $this->resetValidation();
     }
@@ -541,6 +555,9 @@ new class extends Component {
                         <div>
                             <p class="font-semibold text-gray-800 text-sm">{{ $sister->name }}</p>
                             <p class="text-xs text-gray-600">{{ $sister->email }}</p>
+                            @if ($sister->cc_email)
+                                <p class="text-xs text-gray-600">CC: {{ $sister->cc_email }}</p>
+                            @endif
                             @if ($sister->phone)
                                 <p class="text-xs text-gray-600">{{ $sister->phone }}</p>
                             @endif
@@ -601,6 +618,19 @@ new class extends Component {
                             class="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition"
                         >
                         @error('sisterEmail') <p class="text-rose-700 text-xs mt-1">{{ $message }}</p> @enderror
+                    </div>
+                    <div>
+                        <label for="sisterCcEmail" class="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">
+                            Secondary email <span class="text-gray-500 font-normal normal-case">(optional — CC'd on emails)</span>
+                        </label>
+                        <input
+                            id="sisterCcEmail"
+                            wire:model="sisterCcEmail"
+                            type="email"
+                            placeholder="sarah.backup@example.com"
+                            class="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent transition"
+                        >
+                        @error('sisterCcEmail') <p class="text-rose-700 text-xs mt-1">{{ $message }}</p> @enderror
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-gray-600 mb-1.5 uppercase tracking-wide">
