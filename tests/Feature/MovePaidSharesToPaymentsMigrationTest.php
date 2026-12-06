@@ -15,7 +15,7 @@ class MovePaidSharesToPaymentsMigrationTest extends TestCase
 
     public function test_paid_shares_become_payments_so_balances_carry_over(): void
     {
-        $this->artisan('migrate:rollback', ['--step' => 1])->assertSuccessful();
+        $this->artisan('migrate:rollback', ['--path' => 'database/migrations/2026_11_26_161357_move_paid_shares_to_payments.php'])->assertSuccessful();
 
         $sister = Sister::factory()->create();
         $week = GroceryWeek::factory()->create(['week_date' => '2026-06-01']);
